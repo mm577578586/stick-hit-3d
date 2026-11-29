@@ -243,6 +243,7 @@ function brokerBroadcastState() {
 function brokerCreateRoom() {
   const name = (playerName.value || '房主').trim().slice(0, 12) || '房主';
   const roomId = (joinCode.value || '').trim().toUpperCase() || randomRoomId();
+  net.active = true;
   net.roomId = roomId;
   net.playerId = 'host_' + Math.random().toString(16).slice(2, 10);
   net.isHost = true;
@@ -269,6 +270,7 @@ function brokerJoinRoom() {
   const name = (playerName.value || '玩家').trim().slice(0, 12) || '玩家';
   const roomId = (joinCode.value || '').trim().toUpperCase();
   if (roomId.length !== 4) { setMultiStatus('请输入 4 位房间号'); return; }
+  net.active = true;
   net.roomId = roomId;
   net.playerId = 'guest_' + Math.random().toString(16).slice(2, 10);
   net.isHost = false;
