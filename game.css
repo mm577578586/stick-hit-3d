@@ -1,0 +1,250 @@
+/* ===== 木棒敲敲乐 · 样式 ===== */
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+.hidden { display: none !important; }
+
+:root {
+  --purple: #7b2ff7;
+  --pink: #ff4e9b;
+  --yellow: #ffd93d;
+  --ink: #1a1024;
+  --font: "PingFang SC", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+}
+
+body {
+  font-family: var(--font);
+  min-height: 100vh;
+  color: var(--ink);
+  background: radial-gradient(circle at 20% 15%, #ffe9f3, transparent 35%),
+              radial-gradient(circle at 80% 25%, #e9e0ff, transparent 35%),
+              linear-gradient(180deg, #fff9f0, #f3ebff);
+  display: flex;
+  justify-content: center;
+  padding: 24px 16px 50px;
+  overflow-x: hidden;
+}
+
+.game-wrap { width: min(760px, 100%); text-align: center; }
+
+.game-title { font-size: clamp(2rem, 6vw, 3.2rem); font-weight: 900; letter-spacing: 2px; }
+.game-subtitle { color: #6c5a7d; margin: 8px 0 16px; font-size: 1rem; }
+
+/* ----- 模式切换 / 联机面板 ----- */
+.mode-switch { display: inline-flex; gap: 6px; background: #efe4ff; border-radius: 999px; padding: 5px; margin-bottom: 16px; }
+.mode-tab { border: none; border-radius: 999px; padding: 9px 22px; font-family: inherit; font-weight: 800; font-size: .92rem; cursor: pointer; background: transparent; color: #6c5a7d; transition: .18s; }
+.mode-tab.active { background: #fff; color: var(--purple); box-shadow: 0 3px 10px rgba(123,47,247,.18); }
+.multi-panel { background: #fff; border-radius: 18px; padding: 18px 20px; margin: 0 auto 18px; box-shadow: 0 10px 30px rgba(40,12,80,.10); max-width: 680px; }
+.name-input { border: 2px solid #e2d4f5; border-radius: 999px; padding: 9px 16px; font-size: .95rem; font-family: inherit; color: var(--ink); outline: none; width: 130px; }
+.name-input:focus { border-color: var(--purple); }
+.room-info { margin-top: 14px; padding: 14px; border-radius: 14px; background: #f8f2ff; }
+.room-line { margin: 4px 0; font-size: .9rem; color: #5a4a6a; }
+.room-line strong { color: var(--purple); font-size: 1.15rem; letter-spacing: 2px; }
+.match-bar { display: flex; align-items: center; justify-content: space-around; gap: 12px; margin-top: 14px; padding: 14px; border-radius: 14px; background: linear-gradient(90deg, #f0e6ff, #ffe7f1); }
+.match-score { display: flex; flex-direction: column; font-size: .82rem; color: #8a7a98; }
+.match-score strong { font-size: 2rem; color: var(--purple); }
+.match-center { text-align: center; }
+.match-center strong { font-size: 1.2rem; color: var(--pink); }
+.match-time { font-size: .85rem; color: #8a7a98; font-weight: 800; }
+.result-banner { margin-top: 14px; padding: 16px; border-radius: 14px; font-size: 1.5rem; font-weight: 900; background: linear-gradient(90deg, var(--yellow), var(--pink)); color: #fff; text-shadow: 0 2px 6px rgba(0,0,0,.2); }
+
+/* ----- HUD ----- */
+.hud {
+  display: grid; grid-template-columns: 2fr 1fr 1fr 1.2fr; gap: 14px; align-items: center;
+  background: #fff; border-radius: 18px; padding: 14px 20px; box-shadow: 0 10px 30px rgba(40,12,80,.12);
+  margin-bottom: 20px;
+}
+.hud-item { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+.hud-item:not(:first-child) { border-left: 2px dashed #e8dcf7; padding-left: 14px; }
+.hud-label { font-size: .75rem; color: #9a8aa8; font-weight: 700; }
+.hud-value { font-size: .75rem; color: #9a8aa8; }
+.hud-item strong { font-size: 1.35rem; color: var(--purple); font-weight: 900; }
+.hp-bar { width: 100%; height: 14px; border-radius: 99px; background: #efe4ff; overflow: hidden; margin-top: 3px; }
+.hp-fill { height: 100%; width: 100%; border-radius: 99px; background: linear-gradient(90deg, #42e8a0, #7b2ff7); transition: width .25s; }
+.hp-fill.low { background: linear-gradient(90deg, #ff8c42, var(--pink)); }
+
+/* ----- 竞技场 ----- */
+.arena {
+  position: relative; height: 420px; border-radius: 26px; overflow: hidden;
+  background: linear-gradient(180deg, #d9f0ff 0%, #eef7ff 60%, #fff4d6 100%);
+  border: 4px solid #fff;
+  box-shadow: 0 18px 45px rgba(40,12,80,.18), inset 0 0 0 4px rgba(123,47,247,.08);
+  cursor: pointer; user-select: none; -webkit-tap-highlight-color: transparent;
+}
+.arena::before {
+  content: ""; position: absolute; inset: 0;
+  background: radial-gradient(circle at 50% 115%, rgba(255,217,61,.45), transparent 45%);
+  pointer-events: none;
+}
+.speed-badge {
+  position: absolute; top: 14px; left: 50%; transform: translateX(-50%);
+  background: rgba(255,255,255,.85); border-radius: 99px; padding: 6px 16px;
+  font-size: .82rem; font-weight: 800; color: var(--purple); z-index: 5; white-space: nowrap;
+}
+
+/* 角色 */
+.character {
+  position: absolute; bottom: 42px; left: 50%; transform: translateX(-50%);
+  width: 260px; height: 340px;
+  transform-origin: 50% 100%; z-index: 2; will-change: transform;
+}
+/* 3D 渲染画布 */
+#scene3d { display: block; width: 100%; height: 100%; }
+/* 上传照片覆盖层 */
+.char-photo {
+  display: none; position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: contain; filter: drop-shadow(0 8px 6px rgba(0,0,0,.12));
+}
+/* 照片模式：隐藏 3D 画布，显示照片 */
+.character.mode-photo #scene3d { display: none; }
+.character.mode-photo .char-photo { display: block; }
+/* 受击时照片微微发光变色 */
+.character.mode-photo.hurt .char-photo { filter: drop-shadow(0 8px 6px rgba(0,0,0,.12)) brightness(1.15) sepia(.25); }
+.shadow {
+  position: absolute; bottom: -6px; left: 50%; transform: translateX(-50%);
+  width: 130px; height: 20px; border-radius: 50%; background: rgba(40,12,80,.18); filter: blur(3px);
+}
+
+/* 受击弹跳动画：先弹飞、压缩、回弹（保留居中 translateX(-50%)） */
+.hit-bounce { animation: hit-bounce .45s cubic-bezier(.28,.84,.42,1); }
+@keyframes hit-bounce {
+  0%   { transform: translateX(-50%) translateX(0) rotate(0) scale(1); }
+  15%  { transform: translateX(-50%) translateX(18px) rotate(7deg) scale(1.06, .92); }
+  32%  { transform: translateX(-50%) translateX(30px) rotate(10deg) scale(1.12, .85); }
+  50%  { transform: translateX(-50%) translateX(20px) rotate(5deg) scale(.9, 1.12); }
+  68%  { transform: translateX(-50%) translateX(-8px) rotate(-3deg) scale(1.05, .95); }
+  84%  { transform: translateX(-50%) translateX(4px) rotate(1deg) scale(.97, 1.03); }
+  100% { transform: translateX(-50%) translateX(0) rotate(0) scale(1); }
+}
+/* 眩晕模式：高连击时左右哼哼（加在图像内层，不覆盖外层弹跳动画） */
+#scene3d.dizzy, .char-photo.dizzy { animation: dizzy .35s ease-in-out infinite alternate; transform-origin: 50% 90%; }
+@keyframes dizzy {
+  0% { transform: rotate(-4deg); }
+  100% { transform: rotate(4deg); }
+}
+.ko { animation: ko-fall .7s ease-in forwards !important; }
+@keyframes ko-fall {
+  0% { transform: translateX(-50%) rotate(0) translateY(0); }
+  100% { transform: translateX(-50%) rotate(70deg) translateY(60px); }
+}
+
+/* 木棒 */
+.bat {
+  position: absolute; left: 50%; bottom: 150px; width: 26px; height: 150px;
+  transform-origin: 50% 90%; z-index: 4; pointer-events: none;
+  transform: translateX(-50%) rotate(-28deg);
+  transition: transform .08s ease-out;
+}
+.bat-head { position: absolute; top: 0; left: -9px; width: 44px; height: 70px; border-radius: 22px; background: linear-gradient(145deg, #c98a52, #8b5a2b); box-shadow: inset -6px -6px 0 rgba(0,0,0,.12); }
+.bat-handle { position: absolute; top: 62px; left: 4px; width: 18px; height: 88px; border-radius: 10px; background: linear-gradient(145deg, #e0a96d, #a06a35); }
+.bat.swing { animation: swing var(--swing, .22s) cubic-bezier(.4,0,.6,1); }
+@keyframes swing {
+  0% { transform: translateX(-50%) rotate(-28deg); }
+  45% { transform: translateX(-50%) rotate(95deg) translateY(-10px); }
+  100% { transform: translateX(-50%) rotate(-28deg); }
+}
+
+/* 命中特效 */
+.effects { position: absolute; inset: 0; z-index: 6; pointer-events: none; }
+.dmg {
+  position: absolute; font-size: 2rem; font-weight: 900; color: var(--pink);
+  text-shadow: 2px 2px 0 #fff, -2px -2px 0 #fff, 0 4px 10px rgba(0,0,0,.2);
+  animation: dmg-up .8s ease-out forwards;
+}
+.dmg.crit { color: var(--yellow); font-size: 2.6rem; }
+@keyframes dmg-up {
+  0% { transform: translate(-50%, 0) scale(.5); opacity: 0; }
+  25% { transform: translate(-50%, -20px) scale(1.3); opacity: 1; }
+  100% { transform: translate(-50%, -90px) scale(1); opacity: 0; }
+}
+.spark {
+  position: absolute; width: 14px; height: 14px; background: var(--yellow);
+  border-radius: 50%; box-shadow: 0 0 10px var(--yellow);
+  animation: spark-out .5s ease-out forwards;
+}
+@keyframes spark-out {
+  0% { transform: translate(-50%,-50%) scale(1); opacity: 1; }
+  100% { transform: translate(calc(-50% + var(--sx)), calc(-50% + var(--sy))) scale(0); opacity: 0; }
+}
+
+/* ----- 按钮 ----- */
+.controls { display: flex; gap: 14px; justify-content: center; margin: 24px 0 14px; flex-wrap: wrap; }
+.control-btn {
+  border: none; border-radius: 999px; padding: 15px 36px; font-size: 1.05rem; font-family: inherit;
+  font-weight: 900; cursor: pointer; color: #fff;
+  background: linear-gradient(135deg, var(--purple), var(--pink));
+  box-shadow: 0 8px 22px rgba(123,47,247,.35); transition: transform .15s, box-shadow .15s;
+}
+.control-btn:hover { transform: translateY(-3px) scale(1.03); box-shadow: 0 12px 26px rgba(255,78,155,.45); }
+.control-btn:active { transform: translateY(2px) scale(.97); }
+.control-btn.secondary { background: #fff; color: var(--purple); border: 3px solid var(--purple); box-shadow: none; }
+
+/* ----- 3D 模型选择栏 ----- */
+.model-bar {
+  display: flex; gap: 12px; align-items: center; justify-content: center; flex-wrap: wrap;
+  background: #fff; border-radius: 16px; padding: 12px 18px; margin: 0 auto 16px;
+  box-shadow: 0 8px 24px rgba(40,12,80,.10); max-width: 680px;
+  font-weight: 800; color: #6c5a7d; font-size: .92rem;
+}
+.model-bar select {
+  border: 2px solid var(--purple); border-radius: 999px; padding: 8px 16px;
+  font-family: inherit; font-size: .92rem; font-weight: 800; color: var(--purple);
+  background: #faf5ff; cursor: pointer; outline: none;
+}
+.model-bar select:focus { border-color: var(--pink); }
+.load-status { color: #9a8aa8; font-size: .82rem; font-weight: 700; min-width: 90px; }
+.file-warning {
+  background: #fff3cd; color: #856404; border: 2px solid #ffc107; border-radius: 14px;
+  padding: 14px 18px; margin: 0 auto 16px; max-width: 680px; font-weight: 700; font-size: .9rem;
+}
+
+/* ----- 角色自定义面板 ----- */
+.photo-panel {
+  background: #fff; border-radius: 18px; padding: 18px 20px; margin: 6px auto 18px;
+  box-shadow: 0 10px 30px rgba(40,12,80,.10); max-width: 680px;
+}
+.photo-panel-title { font-weight: 900; color: var(--purple); margin-bottom: 12px; }
+.photo-panel-row { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; align-items: center; }
+#photoInput { display: none; }
+.upload-label {
+  display: inline-block; cursor: pointer; border-radius: 999px; padding: 10px 22px;
+  font-weight: 800; font-size: .95rem; color: #fff;
+  background: linear-gradient(135deg, var(--purple), var(--pink));
+  box-shadow: 0 6px 16px rgba(123,47,247,.28); transition: transform .15s;
+}
+.upload-label:hover { transform: translateY(-2px); }
+.mode-btn {
+  border: 2px solid #e2d4f5; background: #faf5ff; color: #6c5a7d;
+  border-radius: 999px; padding: 9px 18px; font-size: .9rem; font-family: inherit;
+  font-weight: 800; cursor: pointer; transition: .18s;
+}
+.mode-btn:hover { border-color: var(--purple); }
+.mode-btn.active { background: linear-gradient(135deg, var(--purple), var(--pink)); color: #fff; border-color: transparent; }
+.mode-btn.restore { background: #fff; color: #8a7a98; }
+.photo-status { color: #9a8aa8; font-size: .82rem; margin-top: 12px; }
+
+/* ----- 血量设置面板 ----- */
+.hp-panel {
+  background: #fff; border-radius: 18px; padding: 18px 20px; margin: 6px auto 18px;
+  box-shadow: 0 10px 30px rgba(40,12,80,.10); max-width: 680px;
+}
+.hp-input {
+  width: 160px; border: 2px solid #e2d4f5; border-radius: 999px;
+  padding: 9px 16px; font-size: .95rem; font-family: inherit; color: var(--ink);
+  outline: none; transition: border-color .15s;
+}
+.hp-input:focus { border-color: var(--purple); }
+.tip { color: #9a8aa8; font-size: .88rem; max-width: 560px; margin: 0 auto; }
+
+@media (max-width: 560px) {
+  .hud { grid-template-columns: 1fr 1fr; gap: 10px; }
+  .hud-item:first-child { grid-column: 1 / -1; }
+  .hud-item:not(:first-child) { border-left: none; padding-left: 0; }
+  .arena { height: 360px; }
+  .character { transform: scale(.85); bottom: 30px; }
+  .photo-panel-row { gap: 8px; }
+  .upload-label, .mode-btn { padding: 8px 14px; font-size: .85rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
+}
