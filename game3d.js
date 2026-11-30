@@ -10,7 +10,6 @@ const charPhoto = $('charPhoto');
 const bat = $('bat');
 const effects = $('effects');
 const oppCharacter = $('oppCharacter');
-const oppCanvas = $('oppScene3d');
 const oppPhoto = $('oppPhoto');
 const oppBat = $('oppBat');
 const oppNameTag = $('oppNameTag');
@@ -307,25 +306,29 @@ function buildNetState() {
 
 /* 显示分屏（联机 playing 时） */
 function showSplitView() {
-  console.log('[分屏] showSplitView 调用, oppName=', net.oppName, 'oppRenderer=', !!oppRenderer);
+  console.log('[分屏] showSplitView 调用, oppName=', net.oppName);
   arena.classList.add('split');
   oppCharacter.classList.remove('hidden');
   oppBat.classList.remove('hidden');
   oppNameTag.textContent = net.oppName || '对手';
-  // 确保对手 canvas 有明确尺寸（父容器 260x340）
-  oppCanvas.style.width = '100%';
-  oppCanvas.style.height = '100%';
-  // 用 setTimeout 确保 DOM 布局完成后再初始化
-  setTimeout(() => {
-    console.log('[分屏] 延迟后 oppCanvas size=', oppCanvas.clientWidth, 'x', oppCanvas.clientHeight);
-    if (!oppRenderer) initOppScene();
-    else oppResize();
-  }, 50);
+  // 对手模型放进主场景并显示，左右摆放
+  oppModelRoot.visible = true;
+  oppModelRoot.position.x = 1.05;   // 对手在右侧
+  modelRoot.position.x = -1.05;     // 自己在左侧
+  // 相机拉远以容纳两个角色
+  camera.position.z = 5.0;
+  camera.updateProjectionMatrix();
+  if (!oppModelReady) loadOppModel(net.oppModel || 'robot');
 }
 function hideSplitView() {
   arena.classList.remove('split');
   oppCharacter.classList.add('hidden');
   oppBat.classList.add('hidden');
+  // 隐藏对手模型，恢复单人视图
+  oppModelRoot.visible = false;
+  modelRoot.position.x = 0;
+  camera.position.z = 3.6;
+  camera.updateProjectionMatrix();
 }
 
 /* 房主：广播状态给加入者，同时更新自己界面 */
@@ -432,7 +435,7 @@ function applyNetState(s) {
     // 对手模型变化时同步加载
     if (net.oppModel && (!oppCurrentModel || oppCurrentModel._key !== net.oppModel)) {
       if (oppCurrentModel) oppCurrentModel._key = net.oppModel;
-      if (oppRenderer) loadOppModel(net.oppModel);
+      loadOppModel(net.oppModel);
     }
   }
   oppScoreText.textContent = net.oppScore;
@@ -734,8 +737,7 @@ let koAnim = 0;                        // KO 倒地进度 0..1
 let modelReady = false;
 const clock = new THREE.Clock();
 
-/* 对手场景（分屏，联机时显示） */
-let oppRenderer = null, oppScene = null, oppCamera = null;
+/* 对手模型（放在主场景内，与自己的模型同一渲染器，分屏时左右摆放） */
 let oppModelRoot = new THREE.Group();
 let oppCurrentModel = null;
 let oppMorphMeshes = [];
@@ -778,6 +780,8 @@ function initScene() {
   scene.add(fill);
 
   scene.add(modelRoot);
+  scene.add(oppModelRoot);   // 对手模型也放在主场景，默认隐藏（靠可见性开关）
+  oppModelRoot.visible = false;
   loader = new GLTFLoader();
   resize();
   window.addEventListener('resize', resize);
@@ -881,53 +885,20 @@ function clearOppFaces() {
   });
 }
 
-/* 初始化对手 3D 场景 */
+/* 初始化对手模型（复用主场景渲染器，避免第二 WebGL 上下文问题） */
 function initOppScene() {
-  if (oppRenderer) return;
-  console.log('[对手场景] initOppScene 开始, loader=', !!loader);
-  try {
-    oppRenderer = new THREE.WebGLRenderer({ canvas: oppCanvas, alpha: true, antialias: true });
-    oppRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1)); // 对手场景降低像素比省性能
-    oppRenderer.shadowMap.enabled = false;
-    oppRenderer.outputColorSpace = THREE.SRGBColorSpace;
-  } catch (e) {
-    console.error('[对手场景] WebGL 初始化失败', e);
-    return;
+  console.log('[对手场景] initOppScene（主场景内方案）, loader=', !!loader);
+  if (!oppModelReady) {
+    loadOppModel('robot');
   }
-  console.log('[对手场景] WebGL 创建成功');
-  oppScene = new THREE.Scene();
-  oppScene.background = new THREE.Color(0xe8f4ff); // 调试：可见背景确认渲染区域
-  oppCamera = new THREE.PerspectiveCamera(38, 1, 0.1, 100);
-  oppCamera.position.set(0, 0.2, 3.6);
-  oppCamera.lookAt(0, 0, 0);
-  oppScene.add(new THREE.AmbientLight(0xffffff, 1.6));
-  const key = new THREE.DirectionalLight(0xffffff, 2.2);
-  key.position.set(2, 4, 5);
-  oppScene.add(key);
-  const fill = new THREE.DirectionalLight(0xb9a5ff, 1.1);
-  fill.position.set(-3, 1, 2);
-  oppScene.add(fill);
-  oppScene.add(oppModelRoot);
-  oppResize();
-  window.addEventListener('resize', oppResize);
-  // 默认加载机器人
-  loadOppModel('robot');
 }
 
-function oppResize() {
-  if (!oppRenderer) return;
-  const w = oppCanvas.clientWidth || oppCharacter.clientWidth || 260;
-  const h = oppCanvas.clientHeight || oppCharacter.clientHeight || 340;
-  oppRenderer.setSize(w, h, true);
-  oppCamera.aspect = w / h;
-  oppCamera.updateProjectionMatrix();
-}
-
-/* 加载对手模型 */
+/* 加载对手模型（放进主场景，与自己的模型同一渲染器） */
 function loadOppModel(key) {
-  if (!oppRenderer || !loader) return;
+  if (!loader) return;
   const path = MODEL_PATHS[key];
   if (!path) return;
+  console.log('[对手场景] 开始加载模型:', key);
   loader.load(path, (gltf) => {
     if (oppCurrentModel) {
       oppModelRoot.remove(oppCurrentModel);
@@ -955,7 +926,6 @@ function loadOppModel(key) {
     oppModelReady = true;
     oppHitPulse = 0; oppFacePulse = 0; oppKoAnim = 0;
     console.log('[对手场景] 模型加载成功:', key, '| scale=', scale.toFixed(3),
-      '| pos=', oppCurrentModel.position.x.toFixed(2), oppCurrentModel.position.y.toFixed(2), oppCurrentModel.position.z.toFixed(2),
       '| boxSize=', size.x.toFixed(2), size.y.toFixed(2), size.z.toFixed(2));
   }, undefined, (err) => {
     console.error('[对手场景] 模型加载失败', key, err);
@@ -975,6 +945,8 @@ function animate() {
   const t = clock.elapsedTime;
 
   if (modelReady && currentModel) {
+    // 自己模型基础 x 位置：分屏时 -1.05，单人 0
+    const myBaseX = net.active && net.phase === 'playing' ? -1.05 : 0;
     // 受击脉冲：缩放弹跳 + 后仰抖动
     if (hitPulse > 0) {
       hitPulse = Math.max(0, hitPulse - dt * 2.6);
@@ -982,11 +954,11 @@ function animate() {
       const squash = 1 + Math.sin(p * Math.PI) * 0.16;
       modelRoot.scale.set(1 / Math.sqrt(squash), squash, 1 / Math.sqrt(squash));
       modelRoot.rotation.z = -p * 0.16;
-      modelRoot.position.x = p * 0.12;
+      modelRoot.position.x = myBaseX + p * 0.12;
     } else {
       modelRoot.scale.set(1, 1, 1);
       modelRoot.rotation.z = 0;
-      modelRoot.position.x = 0;
+      modelRoot.position.x = myBaseX;
     }
 
     // 高连击：持续左右摇晃
@@ -1013,23 +985,20 @@ function animate() {
     }
   }
 
-  // 对手场景渲染
-  if (oppRenderer && oppModelReady && oppCurrentModel) {
-    if (!oppRenderer._loggedRender) {
-      oppRenderer._loggedRender = true;
-      console.log('[对手场景] 开始渲染对手模型, canvas=', oppCanvas.clientWidth, 'x', oppCanvas.clientHeight);
-    }
+  // 对手模型动画（主场景内，分屏时可见）
+  if (oppModelReady && oppCurrentModel && oppModelRoot.visible) {
+    const oppBaseX = 1.05;
     if (oppHitPulse > 0) {
       oppHitPulse = Math.max(0, oppHitPulse - dt * 2.6);
       const p = oppHitPulse;
       const squash = 1 + Math.sin(p * Math.PI) * 0.16;
       oppModelRoot.scale.set(1 / Math.sqrt(squash), squash, 1 / Math.sqrt(squash));
       oppModelRoot.rotation.z = -p * 0.16;
-      oppModelRoot.position.x = p * 0.12;
+      oppModelRoot.position.x = oppBaseX + p * 0.12;
     } else {
       oppModelRoot.scale.set(1, 1, 1);
       oppModelRoot.rotation.z = 0;
-      oppModelRoot.position.x = 0;
+      oppModelRoot.position.x = oppBaseX;
     }
     // 对手高连击摇晃
     if (net.oppCombo >= 12 && !net.oppKo) {
@@ -1051,7 +1020,6 @@ function animate() {
     } else if (!net.oppKo) {
       oppModelRoot.position.y = 0;
     }
-    oppRenderer.render(oppScene, oppCamera);
   }
 
   renderer.render(scene, camera);
