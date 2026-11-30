@@ -83,7 +83,8 @@ const net = {
   timer: null,
   lastReported: 0,
   mode: 'public',      // 'public' 公网 MQTT | 'lan' 局域网自建服务器
-  isHost: false        // 公网模式：是否是房主（本地裁决）
+  isHost: false,       // 公网模式：是否是房主（本地裁决）
+  oppPhoto: null       // 对手上传的照片（dataURL）
 };
 
 /* 公网 MQTT 状态 */
@@ -216,6 +217,12 @@ function brokerOnMessage(topic, raw) {
     loadOppModel(msg.model);
     // 房主收到后重新广播，确保状态同步
     if (net.isHost) brokerBroadcastState();
+  } else if (msg.t === 'photo') {
+    // 对手上传/清除了照片
+    if (msg.playerId === net.playerId) return;
+    net.oppPhoto = msg.photo || null;
+    console.log('[对手场景] 收到对手照片:', net.oppPhoto ? '有' : '清除');
+    applyOppPhoto();
   } else if (msg.t === 'leave') {
     if (net.isHost) {
       // 对手离开：重置房间回到等待
@@ -301,8 +308,8 @@ function buildNetState() {
     startedAt: net.matchStartAt || 0,
     endsAt: net.matchEndAt || 0,
     players: [
-      { id: net.playerId, name: playerName.value || '房主', score: score, hp: hp, combo: combo, model: modelSelect.value, ready: !!net.ready, connected: true },
-      { id: net.oppPlayerId || 'opp', name: net.oppName || '等待加入...', score: net.oppScore || 0, hp: maxHp, combo: net.oppCombo || 0, model: net.oppModel || 'robot', ready: !!net.oppReady, connected: !!net.oppJoined }
+      { id: net.playerId, name: playerName.value || '房主', score: score, hp: hp, combo: combo, model: modelSelect.value, photo: photoDataUrl || null, ready: !!net.ready, connected: true },
+      { id: net.oppPlayerId || 'opp', name: net.oppName || '等待加入...', score: net.oppScore || 0, hp: maxHp, combo: net.oppCombo || 0, model: net.oppModel || 'robot', photo: net.oppPhoto || null, ready: !!net.oppReady, connected: !!net.oppJoined }
     ],
     winner: net.winner || null
   };
@@ -315,14 +322,15 @@ function showSplitView() {
   oppCharacter.classList.remove('hidden');
   oppBat.classList.remove('hidden');
   oppNameTag.textContent = net.oppName || '对手';
-  // 对手模型放进主场景并显示，左右摆放
-  oppModelRoot.visible = true;
+  // 对手模型放进主场景并显示，左右摆放（对手用照片时不显示 3D 模型）
+  oppModelRoot.visible = !net.oppPhoto;
   oppModelRoot.position.x = 1.05;   // 对手在右侧
   modelRoot.position.x = -1.05;     // 自己在左侧
   // 相机拉远以容纳两个角色
   camera.position.z = 5.0;
   camera.updateProjectionMatrix();
-  if (!oppModelReady) loadOppModel(net.oppModel || 'robot');
+  applyOppPhoto();
+  if (!oppModelReady && !net.oppPhoto) loadOppModel(net.oppModel || 'robot');
 }
 function hideSplitView() {
   arena.classList.remove('split');
@@ -436,8 +444,14 @@ function applyNetState(s) {
     net.oppCombo = opp.combo || 0;
     net.oppName = opp.name || '对手';
     net.oppModel = opp.model || 'robot';
+    // 对手照片变化同步
+    const newOppPhoto = opp.photo || null;
+    if (newOppPhoto !== net.oppPhoto) {
+      net.oppPhoto = newOppPhoto;
+      applyOppPhoto();
+    }
     // 对手模型变化时同步加载（仅在当前模型 key 真的不同时才加载）
-    if (net.oppModel && !broker._loadingModel && (!oppCurrentModel || oppCurrentModel._key !== net.oppModel)) {
+    if (net.oppModel && !net.oppPhoto && !broker._loadingModel && (!oppCurrentModel || oppCurrentModel._key !== net.oppModel)) {
       loadOppModel(net.oppModel);
     }
   }
@@ -630,6 +644,9 @@ function leaveRoom(silent) {
   net.isHost = false; net.ready = false; net.oppReady = false; net.oppScore = 0; net.winner = null;
   net.oppJoined = false; net.oppName = null;
   net.oppCombo = 0; net.oppKo = false; net.oppModel = null;
+  net.oppPhoto = null;
+  oppPhoto.removeAttribute('src');
+  oppCharacter.classList.remove('mode-photo');
   hideSplitView();
   broker.topic = null;
   roomInfo.classList.add('hidden');
@@ -1207,9 +1224,21 @@ function applyPhoto() {
   const hasPhoto = !!photoDataUrl;
   if (hasPhoto) charPhoto.src = photoDataUrl;
   character.classList.toggle('mode-photo', hasPhoto);
+  // 照片模式下隐藏自己的 3D 模型，避免与照片重叠
+  if (modelRoot) modelRoot.visible = !hasPhoto;
   photoStatus.textContent = hasPhoto
-    ? '已切换为 2D 照片模式（受击效果照常）'
+    ? '已切换为 2D 照片模式（受击效果照常，对手也能看到）'
     : '上传照片后切换为 2D 照片模式；点「恢复默认」回到 3D 角色～';
+}
+
+/* 应用对手照片：有照片则显示照片、隐藏对手 3D 模型；无则显示 3D 模型 */
+function applyOppPhoto() {
+  const hasPhoto = !!net.oppPhoto;
+  if (hasPhoto) oppPhoto.src = net.oppPhoto;
+  else oppPhoto.removeAttribute('src');
+  oppCharacter.classList.toggle('mode-photo', hasPhoto);
+  // 对手用照片时隐藏他的 3D 模型
+  oppModelRoot.visible = !!(net.active && net.phase === 'playing') && !hasPhoto;
 }
 try {
   const saved = localStorage.getItem(PHOTO_KEY);
@@ -1227,6 +1256,10 @@ photoInput.addEventListener('change', () => {
     try { localStorage.setItem(PHOTO_KEY, dataUrl); }
     catch (e) { photoStatus.textContent = '图片太大，本次可用但无法保存（刷新后会丢失）'; }
     applyPhoto();
+    // 联机时广播照片给对手
+    if (net.active && net.mode === 'public') {
+      brokerSend({ t: 'photo', playerId: net.playerId, photo: photoDataUrl });
+    }
   });
 });
 restoreDefaultBtn.addEventListener('click', () => {
@@ -1236,6 +1269,10 @@ restoreDefaultBtn.addEventListener('click', () => {
   photoInput.value = '';
   applyPhoto();
   photoStatus.textContent = '已回到 3D 角色';
+  // 联机时通知对手清除照片
+  if (net.active && net.mode === 'public') {
+    brokerSend({ t: 'photo', playerId: net.playerId, photo: null });
+  }
 });
 
 /* ---------- 模型切换 ---------- */
