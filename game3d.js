@@ -9,6 +9,12 @@ const canvas = $('scene3d');
 const charPhoto = $('charPhoto');
 const bat = $('bat');
 const effects = $('effects');
+const oppCharacter = $('oppCharacter');
+const oppCanvas = $('oppScene3d');
+const oppPhoto = $('oppPhoto');
+const oppBat = $('oppBat');
+const oppNameTag = $('oppNameTag');
+const vsBadge = $('vsBadge');
 const hpFill = $('hpFill');
 const hpText = $('hpText');
 const scoreText = $('scoreText');
@@ -185,6 +191,27 @@ function brokerOnMessage(topic, raw) {
     if (net.isHost) brokerOnJoinReady(msg);
   } else if (msg.t === 'hit') {
     if (net.isHost && net.phase === 'playing') brokerOnHit(msg);
+  } else if (msg.t === 'hitFx') {
+    // 收到对手的击打特效：驱动对手角色 Q 弹 + 木棒
+    if (msg.playerId === net.playerId) return;
+    net.oppCombo = msg.combo || 0;
+    triggerOppHit3d();
+    // 对手木棒挥动
+    const sMs = Math.max(90, Math.min(260, msg.swingMs || 200));
+    oppBat.style.setProperty('--swing', sMs + 'ms');
+    oppBat.classList.remove('swing');
+    void oppBat.offsetWidth;
+    oppBat.classList.add('swing');
+  } else if (msg.t === 'koFx') {
+    if (msg.playerId === net.playerId) return;
+    net.oppKo = true;
+    oppKoAnim = 0.001;
+    oppCharacter.classList.remove('hit-bounce');
+    oppCharacter.classList.add('ko');
+  } else if (msg.t === 'model') {
+    // 对手切换了模型
+    if (msg.playerId === net.playerId) return;
+    loadOppModel(msg.model);
   } else if (msg.t === 'leave') {
     if (net.isHost) {
       // 对手离开：重置房间回到等待
@@ -242,7 +269,10 @@ function brokerStartPlaying() {
   net.oppScore = net.oppScore || 0;
   score = 0; hp = maxHp; combo = 0;
   ko = false; koAnim = 0;
+  net.oppCombo = 0;
+  net.oppKo = false;
   character.classList.remove('hurt', 'hit-bounce', 'ko');
+  showSplitView();
   brokerBroadcastState();
   clearTimeout(broker._endTimer);
   broker._endTimer = setTimeout(() => {
@@ -264,11 +294,25 @@ function buildNetState() {
     startedAt: net.matchStartAt || 0,
     endsAt: net.matchEndAt || 0,
     players: [
-      { id: net.playerId, name: playerName.value || '房主', score: score, hp: hp, ready: !!net.ready, connected: true },
-      { id: net.oppPlayerId || 'opp', name: net.oppName || '等待加入...', score: net.oppScore || 0, hp: maxHp, ready: !!net.oppReady, connected: !!net.oppJoined }
+      { id: net.playerId, name: playerName.value || '房主', score: score, hp: hp, combo: combo, model: modelSelect.value, ready: !!net.ready, connected: true },
+      { id: net.oppPlayerId || 'opp', name: net.oppName || '等待加入...', score: net.oppScore || 0, hp: maxHp, combo: net.oppCombo || 0, model: net.oppModel || 'robot', ready: !!net.oppReady, connected: !!net.oppJoined }
     ],
     winner: net.winner || null
   };
+}
+
+/* 显示分屏（联机 playing 时） */
+function showSplitView() {
+  arena.classList.add('split');
+  oppCharacter.classList.remove('hidden');
+  oppBat.classList.remove('hidden');
+  if (!oppRenderer) initOppScene();
+  oppNameTag.textContent = net.oppName || '对手';
+}
+function hideSplitView() {
+  arena.classList.remove('split');
+  oppCharacter.classList.add('hidden');
+  oppBat.classList.add('hidden');
 }
 
 /* 房主：广播状态给加入者，同时更新自己界面 */
@@ -368,10 +412,21 @@ function applyNetState(s) {
   readyBtn.classList.toggle('hidden', s.phase !== 'waiting' || (me && me.ready));
   if (me) { score = me.score; hp = me.hp; updateHud(); }
   net.oppScore = opp ? opp.score : 0;
+  if (opp) {
+    net.oppCombo = opp.combo || 0;
+    net.oppName = opp.name || '对手';
+    net.oppModel = opp.model || 'robot';
+    // 对手模型变化时同步加载
+    if (net.oppModel && (!oppCurrentModel || oppCurrentModel._key !== net.oppModel)) {
+      if (oppCurrentModel) oppCurrentModel._key = net.oppModel;
+      if (oppRenderer) loadOppModel(net.oppModel);
+    }
+  }
   oppScoreText.textContent = net.oppScore;
   myScoreText.textContent = score;
 
   if (s.phase === 'waiting') {
+    hideSplitView();
     matchBar.classList.remove('hidden');
     const oppIn = opp && opp.connected;
     countdownText.textContent = !oppIn ? '等待玩家加入...'
@@ -379,6 +434,7 @@ function applyNetState(s) {
     matchTime.textContent = '30s';
     resultBanner.classList.add('hidden');
   } else if (s.phase === 'countdown') {
+    hideSplitView();
     matchBar.classList.remove('hidden');
     resultBanner.classList.add('hidden');
     updateCountdown(s.countdownEndsAt);
@@ -387,15 +443,17 @@ function applyNetState(s) {
   } else if (s.phase === 'playing') {
     matchBar.classList.remove('hidden');
     resultBanner.classList.add('hidden');
-    // 联机开局：确保角色站立、可再次受击
+    // 联机开局：确保角色站立、可再次受击 + 显示分屏
     ko = false;
     character.classList.remove('hurt', 'hit-bounce', 'ko');
     koAnim = 0;
+    showSplitView();
     if (net.timer) clearInterval(net.timer);
     net.timer = setInterval(() => updateMatchTime(s.endsAt), 100);
     updateMatchTime(s.endsAt);
   } else if (s.phase === 'finished') {
     matchBar.classList.add('hidden');
+    hideSplitView();
     if (net.timer) clearInterval(net.timer);
     let text, win = s.winner;
     if (win === 'draw') text = '🤝 平局！';
@@ -550,6 +608,8 @@ function leaveRoom(silent) {
   net.active = false; net.phase = 'idle'; net.roomId = null; net.playerId = null;
   net.isHost = false; net.ready = false; net.oppReady = false; net.oppScore = 0; net.winner = null;
   net.oppJoined = false; net.oppName = null;
+  net.oppCombo = 0; net.oppKo = false; net.oppModel = null;
+  hideSplitView();
   broker.topic = null;
   roomInfo.classList.add('hidden');
   matchBar.classList.add('hidden');
@@ -658,6 +718,14 @@ let facePulse = 0;                     // 表情脉冲 0..1
 let koAnim = 0;                        // KO 倒地进度 0..1
 let modelReady = false;
 const clock = new THREE.Clock();
+
+/* 对手场景（分屏，联机时显示） */
+let oppRenderer = null, oppScene = null, oppCamera = null;
+let oppModelRoot = new THREE.Group();
+let oppCurrentModel = null;
+let oppMorphMeshes = [];
+let oppHitPulse = 0, oppFacePulse = 0, oppKoAnim = 0;
+let oppModelReady = false;
 
 const MODEL_PATHS = {
   robot:     './models/robot.glb',
@@ -784,6 +852,101 @@ function clearFaces() {
   });
 }
 
+/* 对手表情 */
+function setOppFace(name, value) {
+  oppMorphMeshes.forEach((m) => {
+    const dict = m.morphTargetDictionary;
+    const idx = dict[name];
+    if (idx !== undefined && m.morphTargetInfluences) m.morphTargetInfluences[idx] = value;
+  });
+}
+function clearOppFaces() {
+  oppMorphMeshes.forEach((m) => {
+    if (m.morphTargetInfluences) m.morphTargetInfluences.fill(0);
+  });
+}
+
+/* 初始化对手 3D 场景 */
+function initOppScene() {
+  if (oppRenderer) return;
+  try {
+    oppRenderer = new THREE.WebGLRenderer({ canvas: oppCanvas, alpha: true, antialias: true });
+    oppRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1)); // 对手场景降低像素比省性能
+    oppRenderer.shadowMap.enabled = false;
+    oppRenderer.outputColorSpace = THREE.SRGBColorSpace;
+  } catch (e) {
+    console.error('对手 WebGL 初始化失败', e);
+    return;
+  }
+  oppScene = new THREE.Scene();
+  oppCamera = new THREE.PerspectiveCamera(38, 1, 0.1, 100);
+  oppCamera.position.set(0, 0.2, 3.6);
+  oppCamera.lookAt(0, 0, 0);
+  oppScene.add(new THREE.AmbientLight(0xffffff, 1.6));
+  const key = new THREE.DirectionalLight(0xffffff, 2.2);
+  key.position.set(2, 4, 5);
+  oppScene.add(key);
+  const fill = new THREE.DirectionalLight(0xb9a5ff, 1.1);
+  fill.position.set(-3, 1, 2);
+  oppScene.add(fill);
+  oppScene.add(oppModelRoot);
+  oppResize();
+  window.addEventListener('resize', oppResize);
+  // 默认加载机器人
+  loadOppModel('robot');
+}
+
+function oppResize() {
+  if (!oppRenderer) return;
+  const w = oppCanvas.clientWidth || 260;
+  const h = oppCanvas.clientHeight || 340;
+  oppRenderer.setSize(w, h, false);
+  oppCamera.aspect = w / h;
+  oppCamera.updateProjectionMatrix();
+}
+
+/* 加载对手模型 */
+function loadOppModel(key) {
+  if (!oppRenderer || !loader) return;
+  const path = MODEL_PATHS[key];
+  if (!path) return;
+  loader.load(path, (gltf) => {
+    if (oppCurrentModel) {
+      oppModelRoot.remove(oppCurrentModel);
+      disposeModel(oppCurrentModel);
+    }
+    oppCurrentModel = gltf.scene;
+    oppCurrentModel._key = key;
+    oppMorphMeshes = [];
+    oppCurrentModel.traverse((child) => {
+      if (child.isMesh) {
+        child.frustumCulled = false;
+        if (child.morphTargetInfluences && child.morphTargetDictionary) oppMorphMeshes.push(child);
+      }
+    });
+    const box = new THREE.Box3().setFromObject(oppCurrentModel);
+    const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
+    box.getSize(size);
+    box.getCenter(center);
+    const maxDim = Math.max(size.x, size.y, size.z) || 1;
+    const scale = 1.9 / maxDim;
+    oppCurrentModel.scale.setScalar(scale);
+    oppCurrentModel.position.set(-center.x * scale, -center.y * scale, -center.z * scale);
+    oppModelRoot.add(oppCurrentModel);
+    oppModelReady = true;
+    oppHitPulse = 0; oppFacePulse = 0; oppKoAnim = 0;
+  }, undefined, (err) => {
+    console.error('对手模型加载失败', key, err);
+  });
+}
+
+/* 对手受击触发（由收到的 hitFx 事件驱动） */
+function triggerOppHit3d() {
+  oppHitPulse = 1;
+  oppFacePulse = 1;
+}
+
 /* 渲染循环：受击脉冲、高连击摇晃、KO 倒地 */
 function animate() {
   requestAnimationFrame(animate);
@@ -827,6 +990,43 @@ function animate() {
     } else if (!ko) {
       modelRoot.position.y = 0;
     }
+  }
+
+  // 对手场景渲染
+  if (oppRenderer && oppModelReady && oppCurrentModel) {
+    if (oppHitPulse > 0) {
+      oppHitPulse = Math.max(0, oppHitPulse - dt * 2.6);
+      const p = oppHitPulse;
+      const squash = 1 + Math.sin(p * Math.PI) * 0.16;
+      oppModelRoot.scale.set(1 / Math.sqrt(squash), squash, 1 / Math.sqrt(squash));
+      oppModelRoot.rotation.z = -p * 0.16;
+      oppModelRoot.position.x = p * 0.12;
+    } else {
+      oppModelRoot.scale.set(1, 1, 1);
+      oppModelRoot.rotation.z = 0;
+      oppModelRoot.position.x = 0;
+    }
+    // 对手高连击摇晃
+    if (net.oppCombo >= 12 && !net.oppKo) {
+      oppModelRoot.rotation.z += Math.sin(t * 18) * 0.06;
+    }
+    // 对手表情
+    if (oppFacePulse > 0) {
+      oppFacePulse = Math.max(0, oppFacePulse - dt * 2.2);
+      setOppFace('Surprised', oppFacePulse);
+      setOppFace('Angry', oppFacePulse * 0.5);
+      if (oppFacePulse === 0) clearOppFaces();
+    }
+    // 对手 KO
+    if (oppKoAnim > 0) {
+      oppKoAnim = Math.min(1, oppKoAnim + dt * 2);
+      const e = 1 - Math.pow(1 - oppKoAnim, 3);
+      oppModelRoot.rotation.z = -e * 1.2;
+      oppModelRoot.position.y = -e * 0.5;
+    } else if (!net.oppKo) {
+      oppModelRoot.position.y = 0;
+    }
+    oppRenderer.render(oppScene, oppCamera);
   }
 
   renderer.render(scene, camera);
@@ -895,6 +1095,11 @@ function hit() {
   bat.classList.remove('swing');
   void bat.offsetWidth;
   bat.classList.add('swing');
+
+  // 联机：广播击打特效给对手（让对方看到我的 Q 弹 + 木棒）
+  if (net.active && net.mode === 'public') {
+    brokerSend({ t: 'hitFx', playerId: net.playerId, dmg, crit, combo, swingMs: swing });
+  }
 
   // 容器弹跳（照片模式可见）+ 3D 模型受击脉冲
   character.classList.remove('hurt', 'hit-bounce');
@@ -1032,7 +1237,13 @@ restoreDefaultBtn.addEventListener('click', () => {
 });
 
 /* ---------- 模型切换 ---------- */
-modelSelect.addEventListener('change', () => loadModel(modelSelect.value));
+modelSelect.addEventListener('change', () => {
+  loadModel(modelSelect.value);
+  // 联机时广播自己的模型选择
+  if (net.active && net.mode === 'public') {
+    brokerSend({ t: 'model', playerId: net.playerId, model: modelSelect.value });
+  }
+});
 
 /* ---------- 输入绑定 ---------- */
 arena.addEventListener('pointerdown', hit);
