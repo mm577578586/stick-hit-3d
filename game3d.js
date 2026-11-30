@@ -312,12 +312,15 @@ function showSplitView() {
   oppCharacter.classList.remove('hidden');
   oppBat.classList.remove('hidden');
   oppNameTag.textContent = net.oppName || '对手';
-  // 先让 canvas 可见并布局，再初始化（确保尺寸正确）
-  requestAnimationFrame(() => {
-    console.log('[分屏] RAF 后, oppCanvas size=', oppCanvas.clientWidth, oppCanvas.clientHeight);
+  // 确保对手 canvas 有明确尺寸（父容器 260x340）
+  oppCanvas.style.width = '100%';
+  oppCanvas.style.height = '100%';
+  // 用 setTimeout 确保 DOM 布局完成后再初始化
+  setTimeout(() => {
+    console.log('[分屏] 延迟后 oppCanvas size=', oppCanvas.clientWidth, 'x', oppCanvas.clientHeight);
     if (!oppRenderer) initOppScene();
     else oppResize();
-  });
+  }, 50);
 }
 function hideSplitView() {
   arena.classList.remove('split');
@@ -1009,6 +1012,10 @@ function animate() {
 
   // 对手场景渲染
   if (oppRenderer && oppModelReady && oppCurrentModel) {
+    if (!oppRenderer._loggedRender) {
+      oppRenderer._loggedRender = true;
+      console.log('[对手场景] 开始渲染对手模型, canvas=', oppCanvas.clientWidth, 'x', oppCanvas.clientHeight);
+    }
     if (oppHitPulse > 0) {
       oppHitPulse = Math.max(0, oppHitPulse - dt * 2.6);
       const p = oppHitPulse;
