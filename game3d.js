@@ -896,6 +896,7 @@ function initOppScene() {
   }
   console.log('[对手场景] WebGL 创建成功');
   oppScene = new THREE.Scene();
+  oppScene.background = new THREE.Color(0xe8f4ff); // 调试：可见背景确认渲染区域
   oppCamera = new THREE.PerspectiveCamera(38, 1, 0.1, 100);
   oppCamera.position.set(0, 0.2, 3.6);
   oppCamera.lookAt(0, 0, 0);
@@ -953,7 +954,9 @@ function loadOppModel(key) {
     oppModelRoot.add(oppCurrentModel);
     oppModelReady = true;
     oppHitPulse = 0; oppFacePulse = 0; oppKoAnim = 0;
-    console.log('[对手场景] 模型加载成功:', key);
+    console.log('[对手场景] 模型加载成功:', key, '| scale=', scale.toFixed(3),
+      '| pos=', oppCurrentModel.position.x.toFixed(2), oppCurrentModel.position.y.toFixed(2), oppCurrentModel.position.z.toFixed(2),
+      '| boxSize=', size.x.toFixed(2), size.y.toFixed(2), size.z.toFixed(2));
   }, undefined, (err) => {
     console.error('[对手场景] 模型加载失败', key, err);
   });
