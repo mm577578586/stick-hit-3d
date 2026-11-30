@@ -1,6 +1,11 @@
 /* ===== 木棒敲敲乐 · 样式 ===== */
 * { margin: 0; padding: 0; box-sizing: border-box; }
 
+/* 禁止移动端双击缩放/长按菜单，保证连点流畅 */
+html, body { touch-action: manipulation; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.arena, canvas, button { touch-action: manipulation; }
+input, textarea { -webkit-user-select: text; user-select: text; }
+
 .hidden { display: none !important; }
 
 :root {
