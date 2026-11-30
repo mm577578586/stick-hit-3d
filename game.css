@@ -165,7 +165,8 @@ body {
 .bat-head { position: absolute; top: 0; left: -9px; width: 44px; height: 70px; border-radius: 22px; background: linear-gradient(145deg, #c98a52, #8b5a2b); box-shadow: inset -6px -6px 0 rgba(0,0,0,.12); }
 .bat-handle { position: absolute; top: 62px; left: 4px; width: 18px; height: 88px; border-radius: 10px; background: linear-gradient(145deg, #e0a96d, #a06a35); }
 .bat.swing { animation: swing var(--swing, .22s) cubic-bezier(.4,0,.6,1); }
-/* 对手木棒位置（在分屏右侧） */
+/* 分屏木棒位置：自己的在左侧，对手的在右侧 */
+.arena.split #bat { left: 28%; }
 .arena.split .opp-bat { left: 72%; }
 @keyframes swing {
   0% { transform: translateX(-50%) rotate(-28deg); }
