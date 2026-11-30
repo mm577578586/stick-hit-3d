@@ -303,11 +303,17 @@ function buildNetState() {
 
 /* 显示分屏（联机 playing 时） */
 function showSplitView() {
+  console.log('[分屏] showSplitView 调用, oppName=', net.oppName, 'oppRenderer=', !!oppRenderer);
   arena.classList.add('split');
   oppCharacter.classList.remove('hidden');
   oppBat.classList.remove('hidden');
-  if (!oppRenderer) initOppScene();
   oppNameTag.textContent = net.oppName || '对手';
+  // 先让 canvas 可见并布局，再初始化（确保尺寸正确）
+  requestAnimationFrame(() => {
+    console.log('[分屏] RAF 后, oppCanvas size=', oppCanvas.clientWidth, oppCanvas.clientHeight);
+    if (!oppRenderer) initOppScene();
+    else oppResize();
+  });
 }
 function hideSplitView() {
   arena.classList.remove('split');
@@ -869,15 +875,17 @@ function clearOppFaces() {
 /* 初始化对手 3D 场景 */
 function initOppScene() {
   if (oppRenderer) return;
+  console.log('[对手场景] initOppScene 开始, loader=', !!loader);
   try {
     oppRenderer = new THREE.WebGLRenderer({ canvas: oppCanvas, alpha: true, antialias: true });
     oppRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1)); // 对手场景降低像素比省性能
     oppRenderer.shadowMap.enabled = false;
     oppRenderer.outputColorSpace = THREE.SRGBColorSpace;
   } catch (e) {
-    console.error('对手 WebGL 初始化失败', e);
+    console.error('[对手场景] WebGL 初始化失败', e);
     return;
   }
+  console.log('[对手场景] WebGL 创建成功');
   oppScene = new THREE.Scene();
   oppCamera = new THREE.PerspectiveCamera(38, 1, 0.1, 100);
   oppCamera.position.set(0, 0.2, 3.6);
@@ -898,9 +906,9 @@ function initOppScene() {
 
 function oppResize() {
   if (!oppRenderer) return;
-  const w = oppCanvas.clientWidth || 260;
-  const h = oppCanvas.clientHeight || 340;
-  oppRenderer.setSize(w, h, false);
+  const w = oppCanvas.clientWidth || oppCharacter.clientWidth || 260;
+  const h = oppCanvas.clientHeight || oppCharacter.clientHeight || 340;
+  oppRenderer.setSize(w, h, true);
   oppCamera.aspect = w / h;
   oppCamera.updateProjectionMatrix();
 }
@@ -936,8 +944,9 @@ function loadOppModel(key) {
     oppModelRoot.add(oppCurrentModel);
     oppModelReady = true;
     oppHitPulse = 0; oppFacePulse = 0; oppKoAnim = 0;
+    console.log('[对手场景] 模型加载成功:', key);
   }, undefined, (err) => {
-    console.error('对手模型加载失败', key, err);
+    console.error('[对手场景] 模型加载失败', key, err);
   });
 }
 
