@@ -153,6 +153,7 @@ function brokerConnect(cb) {
 
 function brokerSend(msg) {
   if (!broker.client || !broker.connected || !broker.topic) return;
+  msg.from = net.playerId; // 标识发送者，接收方用它过滤自己的消息
   msg.seq = ++broker.seq;
   // QoS 1 确保消息至少送达一次（对 join/state 更可靠）
   broker.client.publish(broker.topic, JSON.stringify(msg), { qos: 1 });
@@ -163,41 +164,52 @@ function brokerRoomTopic(roomId) { return 'dsh/stick/' + roomId; }
 function brokerOnMessage(topic, raw) {
   let msg; try { msg = JSON.parse(raw); } catch (e) { return; }
   if (msg.t === 'ping') return;
-  const hostTopic = broker.topic; // 房主主题 = 房间主题
-  // 加入者订阅房主主题收到广播；房主订阅 join/hit 子主题
   if (net.mode !== 'public') return;
+  // 过滤自己发的消息（同 topic 上所有人都能收到所有消息）
+  if (msg.from && net.playerId && msg.from === net.playerId) return;
 
   if (msg.t === 'join') {
     // 房主收到加入请求
     if (!net.isHost || net.phase !== 'waiting') return;
-    brokerSend({ t: 'welcome', hostName: playerName.value || '房主' });
     brokerOnJoin(msg);
   } else if (msg.t === 'state') {
-    // 加入者收到房主的 state 广播
+    // 加入者收到房主的 state 广播（房主的消息已用 from 过滤，这里只需处理非 host 端）
     if (net.isHost) return;
     // 收到 state 说明房主已确认，清除 join 重发/超时定时器
     if (broker._joinRetry) { clearTimeout(broker._joinRetry); broker._joinRetry = null; }
     if (broker._joinTimeout) { clearTimeout(broker._joinTimeout); broker._joinTimeout = null; }
+    net.oppJoined = true;
     if (net.phase === 'waiting') setMultiStatus('✅ 已加入房间，等待准备...');
     applyNetState(msg.s);
   } else if (msg.t === 'ready') {
     if (net.isHost) brokerOnJoinReady(msg);
   } else if (msg.t === 'hit') {
     if (net.isHost && net.phase === 'playing') brokerOnHit(msg);
-  } else if (msg.t === 'start') {
-    if (!net.isHost) { /* 加入者收到 start 由 state 驱动，这里不处理 */ }
-  } else if (msg.t === 'finish') {
-    if (!net.isHost) { applyNetState(msg.s); }
+  } else if (msg.t === 'leave') {
+    if (net.isHost) {
+      // 对手离开：重置房间回到等待
+      net.oppName = '等待加入...';
+      net.oppPlayerId = 'opp';
+      net.oppReady = false;
+      net.oppJoined = false;
+      net.oppScore = 0;
+      if (net.phase === 'playing' || net.phase === 'countdown') {
+        net.phase = 'waiting';
+        net.ready = false;
+        score = 0; hp = maxHp;
+      }
+      brokerBroadcastState();
+    }
   }
 }
 
 /* 房主：处理加入者加入 */
 function brokerOnJoin(msg) {
-  // 房主本地已有自己的 player，加入对手
   const oppName = msg.name || '对手';
   net.oppName = oppName;
   net.oppPlayerId = msg.playerId;
-  // 本地构造 state 发给双方
+  net.oppJoined = true;
+  setMultiStatus('👋 ' + oppName + ' 已加入房间');
   brokerBroadcastState();
 }
 
@@ -241,9 +253,9 @@ function brokerStartPlaying() {
   }, 30000);
 }
 
-/* 房主：把当前本地状态广播给加入者 */
-function brokerBroadcastState() {
-  const s = {
+/* 构造当前房间状态（房主与加入者共用此结构） */
+function buildNetState() {
+  return {
     id: net.roomId,
     phase: net.phase,
     maxHp: maxHp,
@@ -252,12 +264,18 @@ function brokerBroadcastState() {
     startedAt: net.matchStartAt || 0,
     endsAt: net.matchEndAt || 0,
     players: [
-      { id: net.playerId, name: playerName.value || '房主', score: score, hp: hp, ready: net.ready, connected: true },
-      { id: net.oppPlayerId || 'opp', name: net.oppName || '对手', score: net.oppScore || 0, hp: maxHp, ready: net.oppReady || false, connected: true }
+      { id: net.playerId, name: playerName.value || '房主', score: score, hp: hp, ready: !!net.ready, connected: true },
+      { id: net.oppPlayerId || 'opp', name: net.oppName || '等待加入...', score: net.oppScore || 0, hp: maxHp, ready: !!net.oppReady, connected: !!net.oppJoined }
     ],
     winner: net.winner || null
   };
+}
+
+/* 房主：广播状态给加入者，同时更新自己界面 */
+function brokerBroadcastState() {
+  const s = buildNetState();
   brokerSend({ t: 'state', s });
+  applyNetState(s); // 房主本地也更新界面（玩家数/列表/阶段）
 }
 
 function brokerCreateRoom() {
@@ -271,19 +289,19 @@ function brokerCreateRoom() {
   net.ready = false;
   net.oppReady = false;
   net.oppScore = 0;
-  net.oppName = '对手';
+  net.oppName = '等待加入...';
   net.oppPlayerId = 'opp';
+  net.oppJoined = false;
   score = 0; hp = maxHp;
   broker.topic = brokerRoomTopic(roomId);
   setMultiStatus('正在创建房间...');
   broker.client.subscribe(broker.topic, { qos: 1 }, (err) => {
     if (err) { setMultiStatus('订阅失败：' + err.message); return; }
     joinCode.value = roomId;
-    roomIdText.textContent = roomId;
     roomInfo.classList.remove('hidden');
     matchBar.classList.remove('hidden');
-    countdownText.textContent = '等待玩家加入...';
     setMultiStatus('✅ 房间已创建，把房间号 ' + roomId + ' 告诉对手');
+    brokerBroadcastState(); // 显示 1/2 玩家，等待对手
   });
 }
 
@@ -296,6 +314,8 @@ function brokerJoinRoom() {
   net.playerId = 'guest_' + Math.random().toString(16).slice(2, 10);
   net.isHost = false;
   net.phase = 'waiting';
+  net.oppJoined = false;
+  net.oppName = null;
   broker.topic = brokerRoomTopic(roomId);
   setMultiStatus('正在加入房间 ' + roomId + '...');
   broker.client.subscribe(broker.topic, { qos: 1 }, (err) => {
@@ -339,8 +359,12 @@ function applyNetState(s) {
   const me = s.players.find(p => p.id === net.playerId);
   const opp = s.players.find(p => p.id !== net.playerId);
   roomIdText.textContent = s.id;
-  roomPlayers.textContent = s.players.length + '/2';
-  playerListText.textContent = s.players.map(p => p.name + (p.ready ? ' ✅' : '') + (p.connected ? '' : ' (离线)')).join('　VS　') || '等待玩家...';
+  // 玩家数按实际连接的玩家计（对手未加入时显示 1/2）
+  const connectedCount = s.players.filter(p => p.connected).length;
+  roomPlayers.textContent = connectedCount + '/2';
+  playerListText.textContent = s.players.map(p =>
+    p.name + (p.ready ? ' ✅' : '') + (p.connected ? '' : '')
+  ).join('　VS　') || '等待玩家...';
   readyBtn.classList.toggle('hidden', s.phase !== 'waiting' || (me && me.ready));
   if (me) { score = me.score; hp = me.hp; updateHud(); }
   net.oppScore = opp ? opp.score : 0;
@@ -349,7 +373,9 @@ function applyNetState(s) {
 
   if (s.phase === 'waiting') {
     matchBar.classList.remove('hidden');
-    countdownText.textContent = s.players.length < 2 ? '等待玩家加入...' : (me && me.ready ? '等待对手准备...' : '点击准备开始');
+    const oppIn = opp && opp.connected;
+    countdownText.textContent = !oppIn ? '等待玩家加入...'
+      : (me && me.ready ? '等待对手准备...' : '点击准备开始');
     matchTime.textContent = '30s';
     resultBanner.classList.add('hidden');
   } else if (s.phase === 'countdown') {
@@ -523,6 +549,7 @@ function leaveRoom(silent) {
   }
   net.active = false; net.phase = 'idle'; net.roomId = null; net.playerId = null;
   net.isHost = false; net.ready = false; net.oppReady = false; net.oppScore = 0; net.winner = null;
+  net.oppJoined = false; net.oppName = null;
   broker.topic = null;
   roomInfo.classList.add('hidden');
   matchBar.classList.add('hidden');
