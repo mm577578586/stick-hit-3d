@@ -55,6 +55,9 @@ const oppScoreText = $('oppScoreText');
 const countdownText = $('countdownText');
 const matchTime = $('matchTime');
 const resultBanner = $('resultBanner');
+const resultText = $('resultText');
+const rematchBtn = $('rematchBtn');
+const rematchStatus = $('rematchStatus');
 const netPublicBtn = $('netPublicBtn');
 const netLanBtn = $('netLanBtn');
 
@@ -84,7 +87,8 @@ const net = {
   lastReported: 0,
   mode: 'public',      // 'public' 公网 MQTT | 'lan' 局域网自建服务器
   isHost: false,       // 公网模式：是否是房主（本地裁决）
-  oppPhoto: null       // 对手上传的照片（dataURL）
+  oppPhoto: null,      // 对手上传的照片（dataURL）
+  rematch: { host: false, guest: false } // 再来一局双方同意状态
 };
 
 /* 公网 MQTT 状态 */
@@ -223,6 +227,18 @@ function brokerOnMessage(topic, raw) {
     net.oppPhoto = msg.photo || null;
     console.log('[对手场景] 收到对手照片:', net.oppPhoto ? '有' : '清除');
     applyOppPhoto();
+  } else if (msg.t === 'rematch') {
+    // 对手同意再来一局（只在 finished 阶段接受）
+    if (msg.playerId === net.playerId) return;
+    if (net.phase !== 'finished') return;
+    const other = net.isHost ? 'guest' : 'host';
+    net.rematch[other] = true;
+    console.log('[重开] 收到对手同意, rematch=', JSON.stringify(net.rematch));
+    if (net.isHost) {
+      // 房主汇总状态：双方都同意则开下一局
+      brokerBroadcastState();
+      if (net.rematch.host && net.rematch.guest) startRematch();
+    }
   } else if (msg.t === 'leave') {
     if (net.isHost) {
       // 对手离开：重置房间回到等待
@@ -231,7 +247,9 @@ function brokerOnMessage(topic, raw) {
       net.oppReady = false;
       net.oppJoined = false;
       net.oppScore = 0;
-      if (net.phase === 'playing' || net.phase === 'countdown') {
+      // 对手离开：作废重开请求，避免卡在"等待对手同意"
+      net.rematch = { host: false, guest: false };
+      if (net.phase === 'playing' || net.phase === 'countdown' || net.phase === 'finished') {
         net.phase = 'waiting';
         net.ready = false;
         score = 0; hp = maxHp;
@@ -274,6 +292,22 @@ function brokerOnHit(msg) {
   brokerBroadcastState();
 }
 
+/* 房主：双方同意后重开一局（重置状态并进入倒计时） */
+function startRematch() {
+  console.log('[重开] 双方同意，开始下一局');
+  net.phase = 'countdown';
+  net.countdownEndsAt = Date.now() + 3000;
+  net.matchStartAt = 0; net.matchEndAt = 0;
+  score = 0; hp = maxHp; combo = 0;
+  net.oppScore = 0; net.oppCombo = 0; net.oppKo = false;
+  net.rematch = { host: false, guest: false };
+  ko = false; koAnim = 0;
+  character.classList.remove('hurt', 'hit-bounce', 'ko');
+  hideSplitView();
+  brokerBroadcastState();
+  setTimeout(() => { if (net.phase === 'countdown') brokerStartPlaying(); }, 3000);
+}
+
 /* 房主：进入 playing 并启动 30 秒结算定时器 */
 function brokerStartPlaying() {
   console.log('[开始] brokerStartPlaying 调用');
@@ -307,6 +341,7 @@ function buildNetState() {
     countdownEndsAt: net.countdownEndsAt || 0,
     startedAt: net.matchStartAt || 0,
     endsAt: net.matchEndAt || 0,
+    rematch: net.rematch || { host: false, guest: false },
     players: [
       { id: net.playerId, name: playerName.value || '房主', score: score, hp: hp, combo: combo, model: modelSelect.value, photo: photoDataUrl || null, ready: !!net.ready, connected: true },
       { id: net.oppPlayerId || 'opp', name: net.oppName || '等待加入...', score: net.oppScore || 0, hp: maxHp, combo: net.oppCombo || 0, model: net.oppModel || 'robot', photo: net.oppPhoto || null, ready: !!net.oppReady, connected: !!net.oppJoined }
@@ -493,8 +528,29 @@ function applyNetState(s) {
     else if (win === net.playerId) text = '🏆 你赢了！';
     else if (!win) text = '💀 对手掉线，本局无效';
     else text = '💀 你输了！';
-    resultBanner.textContent = text;
+    resultText.textContent = text;
     resultBanner.classList.remove('hidden');
+    // 同步重开同意状态并更新按钮
+    if (s.rematch) net.rematch = s.rematch;
+    const mine = net.isHost ? net.rematch.host : net.rematch.guest;
+    const other = net.isHost ? net.rematch.guest : net.rematch.host;
+    if (mine && other) {
+      rematchBtn.textContent = '⏳ 即将开始...';
+      rematchBtn.disabled = true;
+      rematchStatus.textContent = '双方已同意，准备开始！';
+    } else if (mine) {
+      rematchBtn.textContent = '⏳ 等待对手同意';
+      rematchBtn.disabled = true;
+      rematchStatus.textContent = '你已同意，等待对手确认...';
+    } else if (other) {
+      rematchBtn.textContent = '✅ 同意再来一局';
+      rematchBtn.disabled = false;
+      rematchStatus.textContent = '对手想再来一局，点我同意';
+    } else {
+      rematchBtn.textContent = '🔄 再来一局';
+      rematchBtn.disabled = false;
+      rematchStatus.textContent = '';
+    }
   }
 }
 
@@ -623,6 +679,22 @@ readyBtn.addEventListener('click', async () => {
     else setMultiStatus('已准备，等待对手...');
   } catch (e) { setMultiStatus('连接失败'); }
 });
+/* 再来一局：记录自己同意并广播 */
+rematchBtn.addEventListener('click', () => {
+  if (!net.active || net.mode !== 'public' || net.phase !== 'finished') return;
+  const mine = net.isHost ? 'host' : 'guest';
+  if (net.rematch[mine]) return;
+  net.rematch[mine] = true;
+  console.log('[重开] 我同意再来一局, rematch=', JSON.stringify(net.rematch));
+  brokerSend({ t: 'rematch', playerId: net.playerId, agree: true });
+  // 更新按钮
+  rematchBtn.textContent = '⏳ 等待对手同意';
+  rematchBtn.disabled = true;
+  rematchStatus.textContent = '你已同意，等待对手确认...';
+  // 房主自检：若双方都同意直接开
+  if (net.isHost && net.rematch.host && net.rematch.guest) startRematch();
+});
+
 copyInviteBtn.addEventListener('click', async () => {
   const url = location.href.replace(/game\.html.*/, 'game.html?join=' + net.roomId);
   try { await navigator.clipboard.writeText(url); multiStatus.textContent = '邀请链接已复制：' + url; }
@@ -645,6 +717,7 @@ function leaveRoom(silent) {
   net.oppJoined = false; net.oppName = null;
   net.oppCombo = 0; net.oppKo = false; net.oppModel = null;
   net.oppPhoto = null;
+  net.rematch = { host: false, guest: false };
   oppPhoto.removeAttribute('src');
   oppCharacter.classList.remove('mode-photo');
   hideSplitView();
