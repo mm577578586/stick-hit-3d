@@ -69,15 +69,32 @@
       <!-- 命中特效层 -->
       <div class="effects" id="effects" aria-hidden="true"></div>
 
-      <!-- 角色：3D 模型（默认） + 照片模式覆盖层 -->
+      <!-- 分屏 VS 标识 -->
+      <div class="vs-badge" id="vsBadge">VS</div>
+
+      <!-- 自己角色：3D 模型 + 照片模式覆盖层 -->
       <div class="character" id="character">
         <div class="shadow"></div>
         <canvas id="scene3d" aria-label="3D 角色"></canvas>
         <img class="char-photo" id="charPhoto" alt="自定义角色" />
       </div>
 
-      <!-- 木棒 -->
+      <!-- 木棒（自己） -->
       <div class="bat" id="bat">
+        <div class="bat-head"></div>
+        <div class="bat-handle"></div>
+      </div>
+
+      <!-- 对手角色（分屏，联机时显示） -->
+      <div class="character opp-character hidden" id="oppCharacter">
+        <div class="shadow"></div>
+        <canvas id="oppScene3d" aria-label="对手角色"></canvas>
+        <img class="char-photo" id="oppPhoto" alt="对手自定义角色" />
+        <div class="opp-name" id="oppNameTag">对手</div>
+      </div>
+
+      <!-- 对手木棒 -->
+      <div class="bat opp-bat hidden" id="oppBat">
         <div class="bat-head"></div>
         <div class="bat-handle"></div>
       </div>
