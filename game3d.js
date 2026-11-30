@@ -199,6 +199,7 @@ function brokerOnMessage(topic, raw) {
   } else if (msg.t === 'hitFx') {
     // 收到对手的击打特效：驱动对手角色 Q 弹 + 木棒
     if (msg.playerId === net.playerId) return;
+    console.log('[动画] 收到对手 hitFx, combo=', msg.combo, 'oppModelReady=', oppModelReady, 'visible=', oppModelRoot.visible);
     net.oppCombo = msg.combo || 0;
     triggerOppHit3d();
     // 对手木棒挥动
@@ -1086,6 +1087,7 @@ function animate() {
 
   // 对手模型动画（主场景内，分屏时可见）
   if (oppModelReady && oppCurrentModel && oppModelRoot.visible) {
+    if (!window._oppAnimLogged) { window._oppAnimLogged = true; console.log('[动画] 对手动画循环就绪, hitPulse初值=', oppHitPulse); }
     const oppBaseX = 1.05;
     if (oppHitPulse > 0) {
       oppHitPulse = Math.max(0, oppHitPulse - dt * 2.6);
@@ -1191,6 +1193,7 @@ function hit() {
   // 联机：广播击打特效给对手（让对方看到我的 Q 弹 + 木棒）
   if (net.active && net.mode === 'public') {
     brokerSend({ t: 'hitFx', playerId: net.playerId, dmg, crit, combo, swingMs: swing });
+    if (!window._hitFxLogged) { window._hitFxLogged = true; console.log('[动画] 已发送 hitFx'); }
   }
 
   // 容器弹跳（照片模式可见）+ 3D 模型受击脉冲
