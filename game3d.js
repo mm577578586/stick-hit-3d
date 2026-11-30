@@ -199,9 +199,14 @@ function brokerOnMessage(topic, raw) {
   } else if (msg.t === 'hitFx') {
     // 收到对手的击打特效：驱动对手角色 Q 弹 + 木棒
     if (msg.playerId === net.playerId) return;
-    console.log('[动画] 收到对手 hitFx, combo=', msg.combo, 'oppModelReady=', oppModelReady, 'visible=', oppModelRoot.visible);
     net.oppCombo = msg.combo || 0;
     triggerOppHit3d();
+    // 照片模式：给照片层播放受击动画（3D 模式无害，照片层不可见）
+    oppCharacter.classList.remove('hurt', 'hit-bounce');
+    void oppCharacter.offsetWidth;
+    oppCharacter.classList.add('hurt', 'hit-bounce');
+    clearTimeout(broker._oppHurtTimer);
+    broker._oppHurtTimer = setTimeout(() => oppCharacter.classList.remove('hurt', 'hit-bounce'), 460);
     // 对手木棒挥动
     const sMs = Math.max(90, Math.min(260, msg.swingMs || 200));
     oppBat.style.setProperty('--swing', sMs + 'ms');
