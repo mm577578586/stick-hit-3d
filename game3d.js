@@ -211,7 +211,11 @@ function brokerOnMessage(topic, raw) {
   } else if (msg.t === 'model') {
     // 对手切换了模型
     if (msg.playerId === net.playerId) return;
+    net.oppModel = msg.model;
+    console.log('[对手场景] 收到对手模型切换:', msg.model);
     loadOppModel(msg.model);
+    // 房主收到后重新广播，确保状态同步
+    if (net.isHost) brokerBroadcastState();
   } else if (msg.t === 'leave') {
     if (net.isHost) {
       // 对手离开：重置房间回到等待
@@ -432,9 +436,8 @@ function applyNetState(s) {
     net.oppCombo = opp.combo || 0;
     net.oppName = opp.name || '对手';
     net.oppModel = opp.model || 'robot';
-    // 对手模型变化时同步加载
-    if (net.oppModel && (!oppCurrentModel || oppCurrentModel._key !== net.oppModel)) {
-      if (oppCurrentModel) oppCurrentModel._key = net.oppModel;
+    // 对手模型变化时同步加载（仅在当前模型 key 真的不同时才加载）
+    if (net.oppModel && !broker._loadingModel && (!oppCurrentModel || oppCurrentModel._key !== net.oppModel)) {
       loadOppModel(net.oppModel);
     }
   }
@@ -898,6 +901,10 @@ function loadOppModel(key) {
   if (!loader) return;
   const path = MODEL_PATHS[key];
   if (!path) return;
+  // 已是当前模型或正在加载，不重复
+  if (oppCurrentModel && oppCurrentModel._key === key) return;
+  if (broker._loadingModel === key) return;
+  broker._loadingModel = key;
   console.log('[对手场景] 开始加载模型:', key);
   loader.load(path, (gltf) => {
     if (oppCurrentModel) {
@@ -927,8 +934,10 @@ function loadOppModel(key) {
     oppHitPulse = 0; oppFacePulse = 0; oppKoAnim = 0;
     console.log('[对手场景] 模型加载成功:', key, '| scale=', scale.toFixed(3),
       '| boxSize=', size.x.toFixed(2), size.y.toFixed(2), size.z.toFixed(2));
+    broker._loadingModel = null;
   }, undefined, (err) => {
     console.error('[对手场景] 模型加载失败', key, err);
+    broker._loadingModel = null;
   });
 }
 
