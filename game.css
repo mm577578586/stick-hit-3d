@@ -46,6 +46,8 @@ body {
 .match-center strong { font-size: 1.2rem; color: var(--pink); }
 .match-time { font-size: .85rem; color: #8a7a98; font-weight: 800; }
 .result-banner { margin-top: 14px; padding: 16px; border-radius: 14px; font-size: 1.5rem; font-weight: 900; background: linear-gradient(90deg, var(--yellow), var(--pink)); color: #fff; text-shadow: 0 2px 6px rgba(0,0,0,.2); }
+.result-banner .control-btn { text-shadow: none; font-size: 1rem; }
+.rematch-status { margin-top: 10px; font-size: .9rem; font-weight: 700; text-shadow: none; min-height: 1.2em; }
 
 /* ----- HUD ----- */
 .hud {
