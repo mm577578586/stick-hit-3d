@@ -50,7 +50,11 @@
         <div class="match-center"><strong id="countdownText">准备中</strong><div class="match-time" id="matchTime">30s</div></div>
         <div class="match-score"><span>对手</span><strong id="oppScoreText">0</strong></div>
       </div>
-      <div class="result-banner hidden" id="resultBanner">🏆 你赢了！</div>
+      <div class="result-banner hidden" id="resultBanner">
+        <div id="resultText">🏆 你赢了！</div>
+        <button class="control-btn" id="rematchBtn" style="margin-top:14px">🔄 再来一局</button>
+        <div class="rematch-status" id="rematchStatus"></div>
+      </div>
     </div>
 
     <div class="hud">
