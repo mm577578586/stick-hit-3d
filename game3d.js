@@ -173,6 +173,7 @@ function brokerOnMessage(topic, raw) {
   if (net.mode !== 'public') return;
   // 过滤自己发的消息（同 topic 上所有人都能收到所有消息）
   if (msg.from && net.playerId && msg.from === net.playerId) return;
+  console.log('[消息] 收到', msg.t, 'from=', msg.from, '我是', net.playerId, 'isHost=', net.isHost);
 
   if (msg.t === 'join') {
     // 房主收到加入请求
@@ -241,10 +242,12 @@ function brokerOnJoin(msg) {
 }
 
 function brokerOnJoinReady(msg) {
+  console.log('[准备] 房主收到对手 ready, net.phase=', net.phase, 'net.ready=', net.ready);
   if (net.phase !== 'waiting') return;
   net.oppReady = true;
   // 双方 ready 则进入倒计时
   if (net.ready) {
+    console.log('[准备] 双方都 ready，进入倒计时');
     net.phase = 'countdown';
     net.countdownEndsAt = Date.now() + 3000;
     net.matchStartAt = 0; net.matchEndAt = 0;
@@ -263,6 +266,7 @@ function brokerOnHit(msg) {
 
 /* 房主：进入 playing 并启动 30 秒结算定时器 */
 function brokerStartPlaying() {
+  console.log('[开始] brokerStartPlaying 调用');
   net.phase = 'playing';
   net.matchStartAt = Date.now();
   net.matchEndAt = net.matchStartAt + 30000;
@@ -576,10 +580,12 @@ joinRoomBtn.addEventListener('click', async () => {
 });
 readyBtn.addEventListener('click', async () => {
   if (net.mode === 'public') {
+    console.log('[准备] 点击准备, isHost=', net.isHost, 'roomId=', net.roomId);
     net.ready = true;
     setMultiStatus('已准备，等待对手...');
     brokerSend({ t: 'ready', playerId: net.playerId, name: playerName.value });
     if (net.isHost && net.oppReady) {
+      console.log('[准备] 房主且对手已 ready，进入倒计时');
       // 房主：对手已 ready，进入倒计时
       net.phase = 'countdown';
       net.countdownEndsAt = Date.now() + 3000;
