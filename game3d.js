@@ -226,7 +226,7 @@ function brokerOnMessage(topic, raw) {
     console.log('[对手场景] 收到对手模型切换:', msg.model);
     loadOppModel(msg.model);
     // 房主收到后重新广播，确保状态同步
-    if (net.isHost) brokerBroadcastState();
+    if (net.isHost) brokerBroadcastState(true);
   } else if (msg.t === 'photo') {
     // 对手上传/清除了照片
     if (msg.playerId === net.playerId) return;
@@ -242,7 +242,7 @@ function brokerOnMessage(topic, raw) {
     console.log('[重开] 收到对手同意, rematch=', JSON.stringify(net.rematch));
     if (net.isHost) {
       // 房主汇总状态：双方都同意则开下一局
-      brokerBroadcastState();
+      brokerBroadcastState(true);
       if (net.rematch.host && net.rematch.guest) startRematch();
     }
   } else if (msg.t === 'leave') {
@@ -260,7 +260,7 @@ function brokerOnMessage(topic, raw) {
         net.ready = false;
         score = 0; hp = maxHp;
       }
-      brokerBroadcastState();
+      brokerBroadcastState(true);
     }
   }
 }
@@ -272,7 +272,7 @@ function brokerOnJoin(msg) {
   net.oppPlayerId = msg.playerId;
   net.oppJoined = true;
   setMultiStatus('👋 ' + oppName + ' 已加入房间');
-  brokerBroadcastState();
+  brokerBroadcastState(true);
 }
 
 function brokerOnJoinReady(msg) {
@@ -285,7 +285,7 @@ function brokerOnJoinReady(msg) {
     net.phase = 'countdown';
     net.countdownEndsAt = Date.now() + 3000;
     net.matchStartAt = 0; net.matchEndAt = 0;
-    brokerBroadcastState();
+    brokerBroadcastState(true);
     setTimeout(() => { if (net.phase === 'countdown') brokerStartPlaying(); }, 3000);
   }
 }
@@ -310,7 +310,7 @@ function startRematch() {
   ko = false; koAnim = 0;
   character.classList.remove('hurt', 'hit-bounce', 'ko');
   hideSplitView();
-  brokerBroadcastState();
+  brokerBroadcastState(true);
   setTimeout(() => { if (net.phase === 'countdown') brokerStartPlaying(); }, 3000);
 }
 
@@ -327,13 +327,13 @@ function brokerStartPlaying() {
   net.oppKo = false;
   character.classList.remove('hurt', 'hit-bounce', 'ko');
   showSplitView();
-  brokerBroadcastState();
+  brokerBroadcastState(true);
   clearTimeout(broker._endTimer);
   broker._endTimer = setTimeout(() => {
     if (net.phase !== 'playing') return;
     net.phase = 'finished';
     net.winner = score > net.oppScore ? net.playerId : (net.oppScore > score ? net.oppPlayerId : 'draw');
-    brokerBroadcastState();
+    brokerBroadcastState(true);
   }, 30000);
 }
 
@@ -349,8 +349,8 @@ function buildNetState() {
     endsAt: net.matchEndAt || 0,
     rematch: net.rematch || { host: false, guest: false },
     players: [
-      { id: net.playerId, name: playerName.value || '房主', score: score, hp: hp, combo: combo, model: modelSelect.value, photo: photoDataUrl || null, ready: !!net.ready, connected: true },
-      { id: net.oppPlayerId || 'opp', name: net.oppName || '等待加入...', score: net.oppScore || 0, hp: maxHp, combo: net.oppCombo || 0, model: net.oppModel || 'robot', photo: net.oppPhoto || null, ready: !!net.oppReady, connected: !!net.oppJoined }
+      { id: net.playerId, name: playerName.value || '房主', score: score, hp: hp, combo: combo, model: modelSelect.value, ready: !!net.ready, connected: true },
+      { id: net.oppPlayerId || 'opp', name: net.oppName || '等待加入...', score: net.oppScore || 0, hp: maxHp, combo: net.oppCombo || 0, model: net.oppModel || 'robot', ready: !!net.oppReady, connected: !!net.oppJoined }
     ],
     winner: net.winner || null
   };
@@ -384,11 +384,21 @@ function hideSplitView() {
   camera.updateProjectionMatrix();
 }
 
-/* 房主：广播状态给加入者，同时更新自己界面 */
-function brokerBroadcastState() {
+/* 房主：广播状态给加入者，同时更新自己界面（高频调用时节流合并） */
+function brokerBroadcastState(immediate) {
   const s = buildNetState();
-  brokerSend({ t: 'state', s });
-  applyNetState(s); // 房主本地也更新界面（玩家数/列表/阶段）
+  applyNetState(s); // 房主本地始终立即更新界面
+  if (immediate) {
+    if (broker._stateTimer) { clearTimeout(broker._stateTimer); broker._stateTimer = null; }
+    brokerSend({ t: 'state', s });
+    return;
+  }
+  // 节流：80ms 内的多次更新合并为一次广播，避免高频 hit 阻塞 hitFx
+  if (broker._stateTimer) return;
+  broker._stateTimer = setTimeout(() => {
+    broker._stateTimer = null;
+    brokerSend({ t: 'state', s: buildNetState() });
+  }, 80);
 }
 
 function brokerCreateRoom() {
@@ -414,7 +424,9 @@ function brokerCreateRoom() {
     roomInfo.classList.remove('hidden');
     matchBar.classList.remove('hidden');
     setMultiStatus('✅ 房间已创建，把房间号 ' + roomId + ' 告诉对手');
-    brokerBroadcastState(); // 显示 1/2 玩家，等待对手
+    brokerBroadcastState(true); // 显示 1/2 玩家，等待对手
+    // 主动把自己的照片同步给对手（照片不放在 state 里，避免高频 hit 时大图阻塞）
+    if (photoDataUrl) brokerSend({ t: 'photo', playerId: net.playerId, photo: photoDataUrl });
   });
 }
 
@@ -440,6 +452,8 @@ function brokerJoinRoom() {
     const sendJoin = () => {
       attempts++;
       brokerSend({ t: 'join', name, playerId: net.playerId });
+      // 同步自己的照片给房主
+      if (photoDataUrl) brokerSend({ t: 'photo', playerId: net.playerId, photo: photoDataUrl });
       setMultiStatus('已发送加入请求(' + attempts + '/3)，等待房主确认...');
       if (attempts < 3) {
         broker._joinRetry = setTimeout(() => {
@@ -485,12 +499,7 @@ function applyNetState(s) {
     net.oppCombo = opp.combo || 0;
     net.oppName = opp.name || '对手';
     net.oppModel = opp.model || 'robot';
-    // 对手照片变化同步
-    const newOppPhoto = opp.photo || null;
-    if (newOppPhoto !== net.oppPhoto) {
-      net.oppPhoto = newOppPhoto;
-      applyOppPhoto();
-    }
+    // 照片通过独立的 photo 消息同步（不放 state，避免大图阻塞高频 hitFx）
     // 对手模型变化时同步加载（仅在当前模型 key 真的不同时才加载）
     if (net.oppModel && !net.oppPhoto && !broker._loadingModel && (!oppCurrentModel || oppCurrentModel._key !== net.oppModel)) {
       loadOppModel(net.oppModel);
@@ -674,7 +683,7 @@ readyBtn.addEventListener('click', async () => {
       // 房主：对手已 ready，进入倒计时
       net.phase = 'countdown';
       net.countdownEndsAt = Date.now() + 3000;
-      brokerBroadcastState();
+      brokerBroadcastState(true);
       setTimeout(() => { if (net.phase === 'countdown') brokerStartPlaying(); }, 3000);
     }
     return;
