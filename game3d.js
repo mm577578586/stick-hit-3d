@@ -102,44 +102,60 @@ function brokerConnect(cb) {
   const MQTT = (typeof mqtt !== 'undefined' ? mqtt : (window.mqtt || null));
   if (!MQTT) { cb('MQTT 库未加载，请刷新页面重试'); return; }
   if (broker.client) { try { broker.client.end(true); } catch (e) {} }
-  // 优先 TLS；失败降级明文（mqtt.js 会自动重连）
-  const url = 'wss://broker.hivemq.com:8884/mqtt';
-  const client = MQTT.connect(url, {
-    clientId: 'dsh_stick_' + Math.random().toString(16).slice(2, 10),
-    clean: true,
-    connectTimeout: 8000,
-    reconnectPeriod: 3000
-  });
-  broker.client = client;
-  client.on('connect', () => {
-    broker.connected = true;
-    cb(null);
-  });
-  client.on('error', (err) => {
-    broker.connected = false;
-    // TLS 失败降级明文（仅尝试一次）
-    if (url.indexOf('wss://') === 0 && !broker._downgraded) {
-      broker._downgraded = true;
-      try { client.end(true); } catch (e) {}
-      const wsUrl = 'ws://broker.hivemq.com:8000/mqtt';
-      broker.client = MQTT.connect(wsUrl, { clientId: 'dsh_stick_' + Math.random().toString(16).slice(2, 10), clean: true, connectTimeout: 8000, reconnectPeriod: 3000 });
-      broker.client.on('connect', () => { broker.connected = true; cb(null); });
-      broker.client.on('error', (e2) => { broker.connected = false; cb('连接失败：' + (e2 && e2.message || '网络错误')); });
-      broker.client.on('message', (topic, payload) => { try { brokerOnMessage(topic, payload.toString()); } catch (e) { console.error('broker msg', e); } });
-      return;
+  broker._downgraded = false;
+
+  let settled = false;
+  function done(err) {
+    if (settled) return;
+    settled = true;
+    cb(err || null);
+  }
+
+  function wire(client) {
+    client.on('connect', () => {
+      broker.connected = true;
+      done(null);
+    });
+    client.on('error', (err) => {
+      broker.connected = false;
+      done('连接失败：' + (err && err.message || '网络错误'));
+    });
+    client.on('message', (topic, payload) => {
+      try { brokerOnMessage(topic, payload.toString()); }
+      catch (e) { console.error('broker msg', e); }
+    });
+  }
+
+  function connectWith(url) {
+    const client = MQTT.connect(url, {
+      clientId: 'dsh_stick_' + Math.random().toString(16).slice(2, 10),
+      clean: true,
+      connectTimeout: 8000,
+      reconnectPeriod: 3000
+    });
+    broker.client = client;
+    wire(client);
+    // 若 10 秒后仍未连上，降级尝试明文
+    if (url.indexOf('wss://') === 0) {
+      setTimeout(() => {
+        if (!broker.connected && !broker._downgraded) {
+          broker._downgraded = true;
+          try { client.end(true); } catch (e) {}
+          connectWith('ws://broker.hivemq.com:8000/mqtt');
+        }
+      }, 5000);
     }
-    cb('连接失败：' + (err && err.message || '网络错误'));
-  });
-  client.on('message', (topic, payload) => {
-    try { brokerOnMessage(topic, payload.toString()); }
-    catch (e) { console.error('broker msg', e); }
-  });
+  }
+
+  setMultiStatus('正在连接公网服务器...');
+  connectWith('wss://broker.hivemq.com:8884/mqtt');
 }
 
 function brokerSend(msg) {
   if (!broker.client || !broker.connected || !broker.topic) return;
   msg.seq = ++broker.seq;
-  broker.client.publish(broker.topic, JSON.stringify(msg));
+  // QoS 1 确保消息至少送达一次（对 join/state 更可靠）
+  broker.client.publish(broker.topic, JSON.stringify(msg), { qos: 1 });
 }
 
 function brokerRoomTopic(roomId) { return 'dsh/stick/' + roomId; }
@@ -159,6 +175,10 @@ function brokerOnMessage(topic, raw) {
   } else if (msg.t === 'state') {
     // 加入者收到房主的 state 广播
     if (net.isHost) return;
+    // 收到 state 说明房主已确认，清除 join 重发/超时定时器
+    if (broker._joinRetry) { clearTimeout(broker._joinRetry); broker._joinRetry = null; }
+    if (broker._joinTimeout) { clearTimeout(broker._joinTimeout); broker._joinTimeout = null; }
+    if (net.phase === 'waiting') setMultiStatus('✅ 已加入房间，等待准备...');
     applyNetState(msg.s);
   } else if (msg.t === 'ready') {
     if (net.isHost) brokerOnJoinReady(msg);
@@ -255,14 +275,15 @@ function brokerCreateRoom() {
   net.oppPlayerId = 'opp';
   score = 0; hp = maxHp;
   broker.topic = brokerRoomTopic(roomId);
-  broker.client.subscribe(broker.topic, (err) => {
+  setMultiStatus('正在创建房间...');
+  broker.client.subscribe(broker.topic, { qos: 1 }, (err) => {
     if (err) { setMultiStatus('订阅失败：' + err.message); return; }
     joinCode.value = roomId;
     roomIdText.textContent = roomId;
     roomInfo.classList.remove('hidden');
     matchBar.classList.remove('hidden');
-    countdownText.textContent = '等待玩家加入...（房间号已就绪）';
-    setMultiStatus('房间已创建，等待对手输入房间号 ' + roomId + ' 加入');
+    countdownText.textContent = '等待玩家加入...';
+    setMultiStatus('✅ 房间已创建，把房间号 ' + roomId + ' 告诉对手');
   });
 }
 
@@ -276,13 +297,31 @@ function brokerJoinRoom() {
   net.isHost = false;
   net.phase = 'waiting';
   broker.topic = brokerRoomTopic(roomId);
-  broker.client.subscribe(broker.topic, (err) => {
+  setMultiStatus('正在加入房间 ' + roomId + '...');
+  broker.client.subscribe(broker.topic, { qos: 1 }, (err) => {
     if (err) { setMultiStatus('订阅失败：' + err.message); return; }
-    // 发 join，房主会回 welcome/state
-    brokerSend({ t: 'join', name, playerId: net.playerId });
-    setMultiStatus('已发送加入请求，等待房主确认...');
     roomInfo.classList.remove('hidden');
     matchBar.classList.remove('hidden');
+    // 发 join（QoS 1），并重发最多 3 次直到收到房主 state
+    let attempts = 0;
+    const sendJoin = () => {
+      attempts++;
+      brokerSend({ t: 'join', name, playerId: net.playerId });
+      setMultiStatus('已发送加入请求(' + attempts + '/3)，等待房主确认...');
+      if (attempts < 3) {
+        broker._joinRetry = setTimeout(() => {
+          // 若还没收到 state（仍在 waiting 且无对手信息），重发
+          if (net.phase === 'waiting' && !net.oppName) sendJoin();
+        }, 1200);
+      } else {
+        broker._joinTimeout = setTimeout(() => {
+          if (net.phase === 'waiting' && !net.oppName) {
+            setMultiStatus('❌ 加入超时：请确认房主已创建房间且房间号正确');
+          }
+        }, 3000);
+      }
+    };
+    sendJoin();
   });
 }
 
@@ -473,6 +512,8 @@ copyInviteBtn.addEventListener('click', async () => {
 function leaveRoom(silent) {
   if (net.source) { net.source.close(); net.source = null; }
   if (net.timer) { clearInterval(net.timer); net.timer = null; }
+  if (broker._joinRetry) { clearTimeout(broker._joinRetry); broker._joinRetry = null; }
+  if (broker._joinTimeout) { clearTimeout(broker._joinTimeout); broker._joinTimeout = null; }
   if (net.active && net.roomId && net.playerId && !silent) {
     if (net.mode === 'lan') apiPost('/api/leave', { roomId: net.roomId, playerId: net.playerId }).catch(() => {});
     else brokerSend({ t: 'leave', playerId: net.playerId });
